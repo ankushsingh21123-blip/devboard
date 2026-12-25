@@ -123,37 +123,20 @@ with placeholder values is in the repo.
 
 ```bash
 cd server
-npm test          # 42 tests (Vitest + mongodb-memory-server)
+npm test          # 43 tests (Vitest + mongodb-memory-server)
 npm run typecheck # tsc --noEmit, zero errors
 
 cd ../client
 npm run build     # tsc + Vite production build
 ```
 
-## Verified end-to-end (12 Nov 2026)
+## What the checks cover
 
-- Backend: `tsc --noEmit` clean; **11/11 Vitest tests pass** against an
-  in-memory MongoDB.
-- Frontend: `tsc` clean; `vite build` succeeds (321 modules).
-- Live round-trip: server started against MongoDB, seeded 2 projects / 5 tasks,
-  then via `curl` against the GraphQL endpoint — created a project, created a
-  task, moved it to DONE, read it back, deleted both, and confirmed the list
-  was back to the seed data. Client dev server served the app and its
-  `/graphql` proxy returned HTTP 200.
+The 43 server tests run against temporary MongoDB databases. The project-list test checks two populated projects and an empty one. Previously, requesting both totals made six individual count calls. The list now uses one grouped query for all three projects. A names-only query skips that work. This measures database calls, not response time.
 
-## Verified end-to-end — AI automations (17 Nov 2026)
+For a manual check, start a local board and create two projects. Type a task in one and switch projects before saving. Each project keeps its own draft until you reload. Submit the first task and start typing a second while the request is pending. The second draft should survive. Mark the saved task done and delete it. The counter should move from 0/1 to 1/1 to 0/0.
 
-- Backend: `tsc --noEmit` clean; **42/42 Vitest tests pass** (11 original
-  GraphQL tests + 31 new automation tests: triage rules, reminders, Gemini
-  summary with mocked `fetch`, and the new GraphQL operations) against an
-  in-memory MongoDB.
-- Frontend: `tsc` clean; `vite build` succeeds (322 modules).
-- Live round-trip over HTTP against a local MongoDB: `triageTask` returned
-  HIGH with reasons for an urgent task; `projectSummary` returned the local
-  summary with correct counts (no key set); `dueReminders` returned the
-  overdue task; `autoTriageTask` raised an urgent LOW task to HIGH and the
-  change persisted. No live Gemini call was made (no key used); the Gemini
-  path is covered by mocked-fetch tests only.
+The production client build passed this flow in Chrome at 360, 768 and 1366 pixels against a local API, including retry after a simulated failed status change. The optional Gemini integration uses mocked HTTP responses in tests. The public demo shares a database with other visitors. Use fictional examples and keep personal or confidential material out of it.
 
 ## Author
 

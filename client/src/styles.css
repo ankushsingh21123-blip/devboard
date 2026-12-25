@@ -74,3 +74,12 @@ form > button[type='submit']:hover:not(:disabled), .task-form > button:hover:not
   .task { flex-direction: column; }
   .task-actions { flex-wrap: wrap; }
 }
+
+.grid > *, .project-button, .task > div, .form input { min-width: 0; overflow-wrap: anywhere; }
+.task-form, .task-actions { flex-wrap: wrap; }
+.task-title-field { flex: 1 1 12rem; }
+.task-title-field input, .form input { max-width: 100%; box-sizing: border-box; }
+@media (max-width: 540px) {
+  .task-title-field { flex-basis: 100%; }
+  button, input, select { min-height: 44px; }
+}

@@ -12,7 +12,11 @@ function getApp(): Promise<Express> {
       if (!uri) throw new Error('MONGODB_URI environment variable is not set');
       await connectDb(uri);
       return createApp();
-    })();
+    })().catch(error => {
+      // A temporary connection failure should not poison every later request.
+      appPromise = null;
+      throw error;
+    });
   }
   return appPromise;
 }

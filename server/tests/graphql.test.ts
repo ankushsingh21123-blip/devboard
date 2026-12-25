@@ -1,7 +1,7 @@
 import { ApolloServer } from '@apollo/server';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectDb, disconnectDb } from '../src/db.js';
 import { Project, Task } from '../src/models.js';
 import { resolvers } from '../src/resolvers.js';
@@ -52,6 +52,33 @@ describe('projects', () => {
     const listed = await exec(`query { projects { id name } }`);
     expect(listed.errors).toBeUndefined();
     expect(listed.data?.projects).toHaveLength(1);
+  });
+
+  it('batches task totals once per project list and skips unrequested counts', async () => {
+    const [first, second] = await Project.create([{ name: 'One' }, { name: 'Two' }, { name: 'Empty' }]);
+    await Task.create([
+      { projectId: first.id, title: 'A', status: 'DONE' },
+      { projectId: first.id, title: 'B' },
+      { projectId: second.id, title: 'C' },
+    ]);
+    const aggregate = vi.spyOn(Task, 'aggregate');
+    const count = vi.spyOn(Task, 'countDocuments');
+    try {
+      await exec('{ projects { name } }');
+      expect(aggregate).not.toHaveBeenCalled();
+      const result = await exec('{ projects { name taskCount doneCount } }');
+      expect(result.errors).toBeUndefined();
+      expect(result.data?.projects).toEqual(expect.arrayContaining([
+        { name: 'One', taskCount: 2, doneCount: 1 },
+        { name: 'Two', taskCount: 1, doneCount: 0 },
+        { name: 'Empty', taskCount: 0, doneCount: 0 },
+      ]));
+      expect(count).not.toHaveBeenCalled();
+      expect(aggregate).toHaveBeenCalledTimes(1);
+    } finally {
+      aggregate.mockRestore();
+      count.mockRestore();
+    }
   });
 
   it('rejects an empty project name', async () => {

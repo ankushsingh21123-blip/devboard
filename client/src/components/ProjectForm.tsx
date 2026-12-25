@@ -2,7 +2,8 @@ import { useMutation } from '@apollo/client';
 import { useRef, useState } from 'react';
 import { CREATE_PROJECT, GET_PROJECTS, type Project } from '../graphql';
 
-export function ProjectForm({ onCreated }: { onCreated: () => void }) {
+export function ProjectForm() {
+  const revision = useRef(0);
   const nameInput = useRef<HTMLInputElement>(null);
   const [nameInvalid, setNameInvalid] = useState(false);
   const [name, setName] = useState('');
@@ -10,28 +11,32 @@ export function ProjectForm({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [createProject, { loading }] = useMutation<{ createProject: Project }>(CREATE_PROJECT, {
     refetchQueries: [{ query: GET_PROJECTS }],
-    onCompleted: () => {
-      setName('');
-      setDescription('');
-      setError(null);
-      onCreated();
-    },
     onError: (err) => setError(err.message),
   });
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     if (!name.trim()) {
       setNameInvalid(true);
       setError('Project name is required.');
       nameInput.current?.focus();
       return;
     }
-    void createProject({ variables: { input: { name: name.trim(), description: description.trim() } } });
+    setError(null);
+    const submitted = revision.current;
+    void createProject({
+      variables: { input: { name: name.trim(), description: description.trim() } },
+      onCompleted: () => {
+        if (revision.current !== submitted) return;
+        setName('');
+        setDescription('');
+      },
+    });
   };
 
   return (
-    <form onSubmit={submit} className="card form" aria-labelledby="new-project-heading">
+    <form onChange={() => { revision.current++; }} onSubmit={submit} className="card form" aria-labelledby="new-project-heading">
       <h2 id="new-project-heading">New project</h2>
       <label>
         Name (required)

@@ -15,12 +15,23 @@ import { AutomationPanel } from './AutomationPanel';
 
 const STATUSES = ['TODO', 'IN_PROGRESS', 'DONE'] as const;
 
-export function TaskBoard({ projectId, projectName }: { projectId: string; projectName: string }) {
+export type Draft = { title: string; priority: 'LOW' | 'MEDIUM' | 'HIGH' };
+
+type Props = {
+  projectId: string;
+  projectName: string;
+  draft?: Draft;
+  onDraft(draft: Draft): void;
+  onSaved(submitted: Draft): void;
+};
+
+export function TaskBoard({ projectId, projectName, draft = { title: '', priority: 'MEDIUM' }, onDraft, onSaved }: Props) {
   const [statusFilter, setStatusFilter] = useState<string>('');
   const titleInput = useRef<HTMLInputElement>(null);
   const [titleInvalid, setTitleInvalid] = useState(false);
-  const [title, setTitle] = useState('');
-  const [priority, setPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH'>('MEDIUM');
+  const { title, priority } = draft;
+  const setPriority = (value: Draft['priority']) => onDraft({ ...draft, priority: value });
+  const revision = useRef(0);
   const [formError, setFormError] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<TriageSuggestion | null>(null);
 
@@ -29,38 +40,40 @@ export function TaskBoard({ projectId, projectName }: { projectId: string; proje
     fetchPolicy: 'cache-and-network',
   });
 
-  const [createTask, { loading: creating }] = useMutation(CREATE_TASK, {
-    onCompleted: () => {
-      setTitle('');
-      setSuggestion(null);
-      setFormError(null);
-      void refetch();
-    },
-    onError: (err) => setFormError(err.message),
-  });
-  const [updateTask] = useMutation(UPDATE_TASK, { onCompleted: () => void refetch() });
-  const [autoTriageTask] = useMutation(AUTO_TRIAGE_TASK, { onCompleted: () => void refetch() });
-  const [runTriage, { loading: triaging }] = useLazyQuery<{ triageTask: TriageSuggestion }>(
-    TRIAGE_TASK,
-    {
-      onCompleted: (result) => setSuggestion(result.triageTask),
-      onError: (err) => setFormError(err.message),
-    },
-  );
-  const [deleteTask] = useMutation(DELETE_TASK, {
-    onCompleted: () => void refetch(),
-    refetchQueries: [{ query: GET_PROJECTS }],
-  });
+  const refresh = {
+    refetchQueries: [GET_PROJECTS, GET_TASKS],
+    onError: (err: Error) => setFormError(err.message),
+  };
+  const [createTask, { loading: creating }] = useMutation(CREATE_TASK, refresh);
+  const [updateTask, { loading: updating }] = useMutation(UPDATE_TASK, refresh);
+  const [autoTriageTask, { loading: applying }] = useMutation(AUTO_TRIAGE_TASK, refresh);
+  const [deleteTask, { loading: deleting }] = useMutation(DELETE_TASK, refresh);
+  const changing = updating || applying || deleting;
+  const [runTriage, { loading: triaging }] = useLazyQuery<{ triageTask: TriageSuggestion }>(TRIAGE_TASK);
+
+  const suggest = async () => {
+    const requested = revision.current;
+    setFormError(null);
+    const result = await runTriage({ variables: { title: title.trim() } });
+    if (requested !== revision.current) return;
+    if (result.error) setFormError(result.error.message);
+    else if (result.data) setSuggestion(result.data.triageTask);
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
     if (!title.trim()) {
       setTitleInvalid(true);
       setFormError('Task title is required.');
       titleInput.current?.focus();
       return;
     }
+    revision.current++;
+    setSuggestion(null);
+    setFormError(null);
     void createTask({
+      onCompleted: () => onSaved(draft),
       variables: { input: { projectId, title: title.trim(), priority } },
     });
   };
@@ -80,7 +93,8 @@ export function TaskBoard({ projectId, projectName }: { projectId: string; proje
           aria-describedby={titleInvalid ? 'task-error' : undefined}
           value={title}
           onChange={(e) => {
-            setTitle(e.target.value);
+            revision.current++;
+            onDraft({ ...draft, title: e.target.value });
             setSuggestion(null);
             if (titleInvalid && e.target.value.trim()) { setTitleInvalid(false); setFormError(null); }
           }}
@@ -95,8 +109,8 @@ export function TaskBoard({ projectId, projectName }: { projectId: string; proje
         </select>
         <button
           type="button"
-          disabled={triaging || !title.trim()}
-          onClick={() => void runTriage({ variables: { title: title.trim() } })}
+          disabled={creating || triaging || !title.trim()}
+          onClick={() => void suggest()}
         >
           {triaging ? 'Checking…' : 'Suggest priority'}
         </button>
@@ -155,12 +169,12 @@ export function TaskBoard({ projectId, projectName }: { projectId: string; proje
             </div>
             <div className="task-actions">
               <select
+                disabled={changing}
                 value={task.status}
-                onChange={(e) =>
-                  void updateTask({
-                    variables: { id: task.id, input: { status: e.target.value } },
-                  })
-                }
+                onChange={(e) => {
+                  setFormError(null);
+                  void updateTask({ variables: { id: task.id, input: { status: e.target.value } } });
+                }}
                 aria-label={`Status of ${task.title}`}
               >
                 {STATUSES.map((s) => (
@@ -169,15 +183,19 @@ export function TaskBoard({ projectId, projectName }: { projectId: string; proje
               </select>
               <button
                 type="button"
-                onClick={() => void autoTriageTask({ variables: { id: task.id } })}
+                disabled={changing}
+                onClick={() => { setFormError(null); void autoTriageTask({ variables: { id: task.id } }); }}
                 title="Set priority automatically from the task title, description, and due date"
               >
                 Auto-triage
               </button>
               <button
                 className="danger"
+                disabled={changing}
+                aria-label={`Delete task ${task.title}`}
                 onClick={() => {
                   if (window.confirm(`Delete task "${task.title}"?`)) {
+                    setFormError(null);
                     void deleteTask({ variables: { id: task.id } });
                   }
                 }}

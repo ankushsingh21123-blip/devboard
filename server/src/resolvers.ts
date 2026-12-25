@@ -49,17 +49,41 @@ function toTask(doc: unknown) {
   };
 }
 
+type Counts = { taskCount: number; doneCount: number };
+type ProjectParent = { id: string; counts?: () => Promise<Counts> };
+
+// A single query per list, only if a count field is selected. No cross-request cache.
+function listCounts(ids: mongoose.Types.ObjectId[]) {
+  let pending: Promise<Map<string, Counts>> | undefined;
+  return async (id: string) => {
+    pending ??= Task.aggregate<Counts & { _id: mongoose.Types.ObjectId }>([
+      { $match: { projectId: { $in: ids } } },
+      { $group: {
+        _id: '$projectId',
+        taskCount: { $sum: 1 },
+        doneCount: { $sum: { $cond: [{ $eq: ['$status', 'DONE'] }, 1, 0] } },
+      } },
+    ]).exec().then(rows => new Map(rows.map(row => [String(row._id), row])));
+    return (await pending).get(id) ?? { taskCount: 0, doneCount: 0 };
+  };
+}
+
 export const resolvers = {
   Project: {
-    taskCount: async (parent: { id: string }) => Task.countDocuments({ projectId: parent.id }),
-    doneCount: async (parent: { id: string }) =>
-      Task.countDocuments({ projectId: parent.id, status: 'DONE' }),
+    taskCount: async (parent: ProjectParent) =>
+      parent.counts ? (await parent.counts()).taskCount : Task.countDocuments({ projectId: parent.id }),
+    doneCount: async (parent: ProjectParent) =>
+      parent.counts ? (await parent.counts()).doneCount : Task.countDocuments({ projectId: parent.id, status: 'DONE' }),
   },
   Query: {
     projects: async (_: unknown, args: { status?: string }) => {
       const filter = args.status ? { status: args.status } : {};
       const docs = await Project.find(filter).sort({ createdAt: -1 });
-      return docs.map(toProject);
+      const counts = listCounts(docs.map(doc => doc._id));
+      return docs.map(doc => {
+        const project = toProject(doc);
+        return { ...project, counts: () => counts(project.id) };
+      });
     },
     project: async (_: unknown, args: { id: string }) => {
       requireObjectId(args.id, 'id');

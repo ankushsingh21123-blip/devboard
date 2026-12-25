@@ -2,16 +2,18 @@ import { useMutation, useQuery } from '@apollo/client';
 import { useState } from 'react';
 import { DELETE_PROJECT, GET_PROJECTS, type Project } from './graphql';
 import { ProjectForm } from './components/ProjectForm';
-import { TaskBoard } from './components/TaskBoard';
+import { TaskBoard, type Draft } from './components/TaskBoard';
 
 export function App() {
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [removeError, setRemoveError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { data, loading, error, refetch } = useQuery<{ projects: Project[] }>(GET_PROJECTS, {
     fetchPolicy: 'cache-and-network',
   });
-  const [deleteProject] = useMutation(DELETE_PROJECT, {
+  const [deleteProject, { loading: removing }] = useMutation(DELETE_PROJECT, {
     refetchQueries: [{ query: GET_PROJECTS }],
-    onCompleted: () => setSelectedId(null),
+    onError: err => setRemoveError(err.message),
   });
 
   const selected = data?.projects.find((p) => p.id === selectedId) ?? null;
@@ -41,10 +43,11 @@ export function App() {
           {!loading && !error && data?.projects.length === 0 && (
             <p className="muted">No projects yet — create the first one below.</p>
           )}
+          {removeError && <p role="alert" className="error">{removeError}</p>}
           <ul className="project-list">
             {data?.projects.map((project) => (
               <li key={project.id} className={selectedId === project.id ? 'selected' : ''}>
-                <button className="project-button" onClick={() => setSelectedId(project.id)}>
+                <button className="project-button" aria-pressed={selectedId === project.id} onClick={() => setSelectedId(project.id)}>
                   <strong>{project.name}</strong>
                   <span className="muted">
                     {project.doneCount}/{project.taskCount} done · {project.status}
@@ -53,9 +56,22 @@ export function App() {
                 </button>
                 <button
                   className="danger small"
+                  disabled={removing}
+                  aria-label={`Delete project ${project.name}`}
                   onClick={() => {
                     if (window.confirm(`Delete project "${project.name}" and all its tasks?`)) {
-                      void deleteProject({ variables: { id: project.id } });
+                      setRemoveError('');
+                      void deleteProject({
+                        variables: { id: project.id },
+                        onCompleted: () => {
+                          setSelectedId(current => current === project.id ? null : current);
+                          setDrafts(current => {
+                            const next = { ...current };
+                            delete next[project.id];
+                            return next;
+                          });
+                        },
+                      });
                     }
                   }}
                 >
@@ -64,11 +80,17 @@ export function App() {
               </li>
             ))}
           </ul>
-          <ProjectForm onCreated={() => void refetch()} />
+          <ProjectForm />
         </section>
 
         {selected ? (
-          <TaskBoard projectId={selected.id} projectName={selected.name} />
+          <TaskBoard key={selected.id} projectId={selected.id} projectName={selected.name}
+            draft={drafts[selected.id]}
+            onDraft={draft => setDrafts(all => ({ ...all, [selected.id]: draft }))}
+            onSaved={submitted => setDrafts(all => all[selected.id] === submitted
+              ? { ...all, [selected.id]: { ...submitted, title: '' } }
+              : all)}
+          />
         ) : (
           <section className="card">
             <h2>Tasks</h2>
